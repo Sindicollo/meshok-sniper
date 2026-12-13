@@ -1,5 +1,10 @@
 import { z } from 'zod';
 
+const booleanish = z
+  .enum(['true', 'false', '1', '0'])
+  .default('false')
+  .transform((value) => value === 'true' || value === '1');
+
 const schema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   HOST: z.string().default('127.0.0.1'),
@@ -9,7 +14,7 @@ const schema = z.object({
   DB_PATH: z.string().optional(),
   UI_DIR: z.string().default('./public'),
 
-  /** Ключ шифрования секретов (64 hex-символа) или парольная фраза. */
+  /** Ключ шифрования секретов: 64 hex-символа. */
   ENCRYPTION_KEY: z.string().optional(),
 
   /** Базовый URL сайта и User-Agent для HTTP-запросов к meshok.net. */
@@ -19,7 +24,10 @@ const schema = z.object({
     .default(
       'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/160.0.0.0 Safari/537.36',
     ),
-  HTTP_TIMEOUT_MS: z.coerce.number().int().positive().default(20_000),
+  HTTP_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(120_000).default(20_000),
+  /** Доверять X-Forwarded-* только за обратным прокси (Caddy). */
+  TRUST_PROXY: booleanish,
+
   /** HTTP(S)-прокси на случай, если Cloudflare блокирует IP сервера. */
   MESHOK_PROXY_URL: z.string().url().optional(),
 
@@ -27,8 +35,8 @@ const schema = z.object({
   MESHOK_MONITOR_METHOD: z.enum(['auto', 'seller']).default('auto'),
   MESHOK_SELLER_API_KEY: z.string().optional(),
 
-  MONITOR_INTERVAL_MS: z.coerce.number().int().positive().default(8_000),
-  MONITOR_FAST_INTERVAL_MS: z.coerce.number().int().positive().default(1_500),
+  MONITOR_INTERVAL_MS: z.coerce.number().int().min(1_000).default(8_000),
+  MONITOR_FAST_INTERVAL_MS: z.coerce.number().int().min(250).default(1_500),
   /** За сколько минут до конца переходить на быстрый опрос. */
   MONITOR_FAST_WINDOW_MINUTES: z.coerce.number().positive().default(2),
 
@@ -51,6 +59,7 @@ export type Config = {
   userAgent: string;
   httpTimeoutMs: number;
   proxyUrl: string | null;
+  trustProxy: boolean;
   monitorMethod: 'auto' | 'seller';
   sellerApiKey: string | null;
   monitorIntervalMs: number;
@@ -79,6 +88,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     userAgent: parsed.MESHOK_USER_AGENT,
     httpTimeoutMs: parsed.HTTP_TIMEOUT_MS,
     proxyUrl: parsed.MESHOK_PROXY_URL ?? null,
+    trustProxy: parsed.TRUST_PROXY,
     monitorMethod: parsed.MESHOK_MONITOR_METHOD,
     sellerApiKey: parsed.MESHOK_SELLER_API_KEY ?? null,
     monitorIntervalMs: parsed.MONITOR_INTERVAL_MS,

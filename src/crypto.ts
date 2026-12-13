@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:crypto';
+import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
@@ -7,8 +7,12 @@ const ALGORITHM = 'aes-256-gcm';
 const KEY_FILE = '.encryption-key';
 
 function deriveKey(secret: string): Buffer {
-  if (/^[0-9a-f]{64}$/i.test(secret)) return Buffer.from(secret, 'hex');
-  return scryptSync(secret, 'meshok-sniper-key', 32);
+  if (!/^[0-9a-f]{64}$/i.test(secret)) {
+    throw new Error(
+      'ENCRYPTION_KEY должен содержать 64 hex-символа (32 байта). Парольные фразы не поддерживаются.',
+    );
+  }
+  return Buffer.from(secret, 'hex');
 }
 
 export class SecretBox {

@@ -182,6 +182,7 @@ function SnipeCard({
   const [editing, setEditing] = useState(false);
   const [price, setPrice] = useState(String(snipe.maxPrice));
   const [seconds, setSeconds] = useState(String(snipe.secondsBefore));
+  const [editError, setEditError] = useState<string | null>(null);
 
   useEffect(() => {
     setPrice(String(snipe.maxPrice));
@@ -197,9 +198,16 @@ function SnipeCard({
     event.preventDefault();
     const nextPrice = Number(price.replace(',', '.'));
     const nextSeconds = Number(seconds);
-    if (!Number.isFinite(nextPrice) || nextPrice <= 0) return;
-    if (!Number.isInteger(nextSeconds) || nextSeconds < 3 || nextSeconds > 600) return;
+    if (!Number.isFinite(nextPrice) || nextPrice <= 0) {
+      setEditError('Укажите цену больше нуля');
+      return;
+    }
+    if (!Number.isInteger(nextSeconds) || nextSeconds < 3 || nextSeconds > 600) {
+      setEditError('Секунды должны быть целым числом от 3 до 600');
+      return;
+    }
 
+    setEditError(null);
     onUpdate(snipe.id, { maxPrice: nextPrice, secondsBefore: nextSeconds });
     setEditing(false);
   };
@@ -296,12 +304,21 @@ function SnipeCard({
           <button type="button" className="btn btn-ghost" onClick={() => setEditing(false)}>
             Отмена
           </button>
+          {editError && <p className="form-error">{editError}</p>}
         </form>
       )}
 
       <footer className="snipe-actions">
         {snipe.status !== 'firing' && !editing && (
-          <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setEditing(true)}>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            disabled={busy}
+            onClick={() => {
+              setEditError(null);
+              setEditing(true);
+            }}
+          >
             Изменить максимум
           </button>
         )}
@@ -345,7 +362,9 @@ function SnipeCard({
             type="button"
             className="btn btn-danger"
             disabled={busy}
-            onClick={() => onDelete(snipe.id)}
+            onClick={() => {
+              if (window.confirm(`Удалить снайп по лоту ${snipe.itemId}?`)) onDelete(snipe.id);
+            }}
           >
             Удалить
           </button>

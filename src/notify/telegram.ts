@@ -4,6 +4,10 @@ import type { Repositories } from '../db/repositories.js';
 
 const TELEGRAM_API = 'https://api.telegram.org';
 
+export function escapeHtml(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
 /**
  * Уведомления в Telegram. Токен — только из env (секрет), chatId можно
  * задать в настройках UI. Ошибки отправки не должны ломать снайп.

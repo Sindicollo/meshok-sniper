@@ -67,26 +67,7 @@ export interface EventWithSnipeRow extends EventRow {
   snipe_url: string | null;
 }
 
-export type SnipePatch = Partial<
-  Pick<
-    SnipeRow,
-    | 'title'
-    | 'status'
-    | 'end_time'
-    | 'current_price_cents'
-    | 'bids_count'
-    | 'antisniper'
-    | 'strike_price_cents'
-    | 'next_fire_time'
-    | 'fired_at'
-    | 'last_error'
-    | 'last_checked_at'
-    | 'max_price_cents'
-    | 'seconds_before'
-  >
->;
-
-const SNIPE_PATCHABLE = new Set<keyof SnipePatch>([
+const SNIPE_PATCH_KEYS = [
   'title',
   'status',
   'end_time',
@@ -100,7 +81,11 @@ const SNIPE_PATCHABLE = new Set<keyof SnipePatch>([
   'last_checked_at',
   'max_price_cents',
   'seconds_before',
-]);
+] as const;
+
+export type SnipePatch = Partial<Pick<SnipeRow, (typeof SNIPE_PATCH_KEYS)[number]>>;
+
+const SNIPE_PATCHABLE = new Set<string>(SNIPE_PATCH_KEYS);
 
 export class Repositories {
   readonly accounts: {
@@ -245,7 +230,7 @@ export class Repositories {
 
       update: (id, patch) => {
         const entries = Object.entries(patch).filter(
-          ([key, value]) => value !== undefined && SNIPE_PATCHABLE.has(key as keyof SnipePatch),
+          ([key, value]) => value !== undefined && SNIPE_PATCHABLE.has(key),
         );
         if (entries.length === 0) return this.snipes.get(id);
 

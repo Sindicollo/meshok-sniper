@@ -3,8 +3,8 @@ import type { Repositories, SnipeRow } from '../db/repositories.js';
 import type { BidExecutor } from '../bid/bid-executor.js';
 import type { AccountService } from '../auth/account-service.js';
 import type { TelegramNotifier } from '../notify/telegram.js';
-import { formatRub } from '../domain/money.js';
-import { centsToRub } from '../domain/money.js';
+import { escapeHtml } from '../notify/telegram.js';
+import { centsToRub, formatRub } from '../domain/money.js';
 import { TaskQueue } from './queue.js';
 
 const TICK_MS = 1_000;
@@ -13,7 +13,7 @@ const LATE_GRACE_MS = 60_000;
 
 /**
  * Следит за расписанием и запускает ставки. Ставки выполняются строго
- * последовательно через очередь (один браузерный контекст).
+ * последовательно через очередь (один HTTP-клиент).
  */
 export class Scheduler {
   private timer: NodeJS.Timeout | null = null;
@@ -72,6 +72,15 @@ export class Scheduler {
 
   private tick(): void {
     const now = new Date();
+    const activeScheduled = new Set(
+      this.repos.snipes
+        .listForMonitor()
+        .filter((snipe) => snipe.status === 'scheduled' && snipe.next_fire_time)
+        .map((snipe) => snipe.id),
+    );
+    for (const id of this.preflighted) {
+      if (!activeScheduled.has(id)) this.preflighted.delete(id);
+    }
 
     // Предварительная проверка авторизации за 15 минут до выстрела.
     for (const snipe of this.repos.snipes.listForMonitor()) {
@@ -202,7 +211,7 @@ export class Scheduler {
           fresh.max_price_cents,
         );
         void this.notifier.notify(
-          `✅ <b>Ставка сделана</b> (лот ${fresh.item_id}) на ${label}. ${result.message}`,
+          `✅ <b>Ставка сделана</b> (лот ${fresh.item_id}) на ${label}. ${escapeHtml(result.message)}`,
         );
       } else if (result.status === 'captcha') {
         this.repos.snipes.update(fresh.id, {
@@ -221,7 +230,7 @@ export class Scheduler {
         });
         this.repos.events.add('error', 'bid_failed', result.message, fresh.id, fresh.max_price_cents);
         void this.notifier.notify(
-          `❌ <b>Ставка не прошла</b> (лот ${fresh.item_id}): ${result.message}`,
+          `❌ <b>Ставка не прошла</b> (лот ${fresh.item_id}): ${escapeHtml(result.message)}`,
         );
       }
     } catch (error) {
@@ -242,7 +251,7 @@ export class Scheduler {
         fresh.max_price_cents,
       );
       void this.notifier.notify(
-        `${isCaptcha ? '🛑' : '❌'} <b>Лот ${fresh.item_id}</b>: ${message}`,
+        `${isCaptcha ? '🛑' : '❌'} <b>Лот ${fresh.item_id}</b>: ${escapeHtml(message)}`,
       );
       this.logger.error({ err: error, snipeId: fresh.id }, 'Исключение при ставке');
     } finally {

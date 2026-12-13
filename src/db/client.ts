@@ -1,12 +1,12 @@
 import Database from 'better-sqlite3';
-import { mkdirSync } from 'node:fs';
+import { chmodSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { SCHEMA_SQL } from './schema.js';
 
 export type Db = Database.Database;
 
 export function openDatabase(path: string): Db {
-  if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
+  if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const db = new Database(path);
 
   db.pragma('journal_mode = WAL');
@@ -18,6 +18,16 @@ export function openDatabase(path: string): Db {
 
   // Аддитивные миграции для баз, созданных до появления колонки.
   migrateColumns(db);
+
+  if (path !== ':memory:') {
+    for (const file of [path, `${path}-wal`, `${path}-shm`]) {
+      try {
+        chmodSync(file, 0o600);
+      } catch {
+        // Файл мог ещё не создаться или ФС не поддерживает chmod.
+      }
+    }
+  }
   return db;
 }
 

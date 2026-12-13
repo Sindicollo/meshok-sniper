@@ -3,7 +3,7 @@ import type { SecretBox } from '../crypto.js';
 import type { Logger } from '../logger.js';
 import type { SessionInfo } from '../../shared/types.js';
 import type { MeshokApi } from '../http/meshok-api.js';
-import { MeshokApiError, isAuthorizationError } from '../http/meshok-api.js';
+import { MeshokApiError } from '../http/meshok-api.js';
 import { AppError, CaptchaRequiredError, NotLoggedInError } from '../errors.js';
 
 const LOGIN_ERROR_CODES: Record<number, string> = {
@@ -180,16 +180,6 @@ export class AccountService {
 
     if (account.session_state === 'ok') return;
     await this.login();
-  }
-
-  /** Проверяет, действительно ли сессия жива (без записи в БД). */
-  async isAuthorized(): Promise<boolean> {
-    try {
-      return (await this.api.getUser()) !== null;
-    } catch (error) {
-      if (isAuthorizationError(error)) return false;
-      throw error;
-    }
   }
 
   private decryptPassword(encrypted: string | null): string | null {

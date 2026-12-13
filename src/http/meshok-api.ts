@@ -93,7 +93,6 @@ interface HttpResponse {
 export class MeshokApi {
   private readonly config: MeshokApiOptions;
   private siteConfig: SiteConfig | null = null;
-  private authorizationFlag = false;
   private readonly dispatcher: Dispatcher | null;
 
   readonly cookies: CookieJar;
@@ -102,10 +101,6 @@ export class MeshokApi {
     this.config = options;
     this.cookies = new CookieJar(options.cookiePath);
     this.dispatcher = options.proxyUrl ? new ProxyAgent(options.proxyUrl) : null;
-  }
-
-  get isProbablyAuthorized(): boolean {
-    return this.authorizationFlag;
   }
 
   async getSiteConfig(force = false): Promise<SiteConfig> {
@@ -132,7 +127,11 @@ export class MeshokApi {
       );
     }
 
-    this.siteConfig = JSON.parse(match[1]) as SiteConfig;
+    try {
+      this.siteConfig = JSON.parse(match[1]) as SiteConfig;
+    } catch {
+      throw new MeshokApiError('Некорректная конфигурация сайта', 'ConfigNotFound', 502);
+    }
     return this.siteConfig;
   }
 
@@ -165,7 +164,6 @@ export class MeshokApi {
     }
 
     await this.command(MESHOK.commands.login, { email, password, pow });
-    this.authorizationFlag = true;
   }
 
   /**
@@ -191,9 +189,8 @@ export class MeshokApi {
     const hidden = extractAuthFormHiddenInputs(formHtml);
     if (hidden.size === 0) {
       // Формы нет — возможно, сессия уже активна.
-      const user = await this.getUser().catch(() => null);
+      const user = await this.getUser();
       if (user) {
-        this.authorizationFlag = true;
         return;
       }
     }
@@ -221,7 +218,7 @@ export class MeshokApi {
       );
     }
 
-    const user = await this.getUser().catch(() => null);
+    const user = await this.getUser();
     if (!user) {
       throw new MeshokApiError(
         html.includes('капч') || html.toLowerCase().includes('captcha')
@@ -235,7 +232,6 @@ export class MeshokApi {
       );
     }
 
-    this.authorizationFlag = true;
   }
 
   async getUser(): Promise<Record<string, unknown> | null> {
@@ -243,7 +239,6 @@ export class MeshokApi {
       return await this.command<Record<string, unknown>>(MESHOK.commands.getUser, {});
     } catch (error) {
       if (isAuthorizationError(error)) {
-        this.authorizationFlag = false;
         return null;
       }
       throw error;
@@ -260,9 +255,7 @@ export class MeshokApi {
       throw new MeshokApiError('Пустой или некорректный cookie', 'InvalidArgument', 422);
     }
 
-    const user = await this.getUser();
-    this.authorizationFlag = user !== null;
-    return user;
+    return this.getUser();
   }
 
   async getLot(lotId: number | string): Promise<LotInfo> {
@@ -350,10 +343,6 @@ export class MeshokApi {
       const message = details
         ? `${envelope.error.message ?? 'Ошибка API'}: ${details}`
         : (envelope.error.message ?? 'Ошибка API');
-
-      if (envelope.error.name === 'AuthorizationError') {
-        this.authorizationFlag = false;
-      }
 
       throw new MeshokApiError(
         message,

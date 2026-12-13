@@ -5,6 +5,7 @@ import type { ItemProvider, ItemSnapshot } from '../domain/item-snapshot.js';
 import { hasUsefulData } from '../domain/item-snapshot.js';
 import { computeFireTime, minutesLeft, toIso } from '../domain/timing.js';
 import type { TelegramNotifier } from '../notify/telegram.js';
+import { escapeHtml } from '../notify/telegram.js';
 import { formatRub } from '../domain/money.js';
 
 /**
@@ -89,9 +90,12 @@ export class MonitorService {
     const snipes = this.repos.snipes.listForMonitor();
     if (snipes.length === 0) return;
 
-    for (const snipe of snipes) {
+    const concurrency = 2;
+    for (let i = 0; i < snipes.length; i += concurrency) {
       if (this.stopped) return;
-      await this.pollOne(snipe);
+      await Promise.allSettled(
+        snipes.slice(i, i + concurrency).map((snipe) => this.pollOne(snipe)),
+      );
     }
   }
 
@@ -207,7 +211,7 @@ export class MonitorService {
         snipe.id,
         snipe.max_price_cents,
       );
-      void this.notifier.notify(`⚠️ <b>Лот ${snipe.item_id}</b>: ${patch.last_error}`);
+      void this.notifier.notify(`⚠️ <b>Лот ${snipe.item_id}</b>: ${escapeHtml(patch.last_error ?? '')}`);
     }
 
     // Нас перебили после собственной ставки: цена ушла выше максимума.
@@ -222,10 +226,17 @@ export class MonitorService {
         snapshot.currentPriceCents,
       )} выше максимума ${formatRub(snipe.max_price_cents)}`;
       this.repos.events.add('error', 'outbid', patch.last_error, snipe.id, snipe.max_price_cents);
-      void this.notifier.notify(`⚠️ <b>Лот ${snipe.item_id}</b>: ${patch.last_error}`);
+      void this.notifier.notify(`⚠️ <b>Лот ${snipe.item_id}</b>: ${escapeHtml(patch.last_error ?? '')}`);
     }
 
     // Блиц-цена: ставка мгновенно выкупает лот.
+    if (
+      snapshot.strikePriceCents === null ||
+      snipe.max_price_cents < snapshot.strikePriceCents
+    ) {
+      this.warned.delete(snipe.id);
+    }
+
     if (
       !this.warned.has(snipe.id) &&
       snapshot.strikePriceCents !== null &&
@@ -242,7 +253,7 @@ export class MonitorService {
         snipe.id,
         snipe.max_price_cents,
       );
-      void this.notifier.notify(`💸 <b>Лот ${snipe.item_id}</b>: ${message}`);
+      void this.notifier.notify(`💸 <b>Лот ${snipe.item_id}</b>: ${escapeHtml(message)}`);
     }
 
     this.repos.snipes.update(snipe.id, patch);

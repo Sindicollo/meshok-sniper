@@ -6,6 +6,11 @@ services:
     image: meshok-sniper:local
     container_name: meshok-sniper
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
     # .env не обязателен: логин/пароль задаются в UI, а переменные вроде
     # MESHOK_PROXY_URL или TELEGRAM_BOT_TOKEN можно добавить при необходимости.
     env_file:

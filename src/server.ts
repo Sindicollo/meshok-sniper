@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import Fastify from 'fastify';
 import helmet from '@fastify/helmet';
+import rateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
 import { ZodError } from 'zod';
 import type { Logger } from './logger.js';
@@ -18,24 +19,46 @@ export async function buildServer(deps: ServerDeps): Promise<AppServer> {
 
   const app = Fastify({
     loggerInstance: logger,
-    trustProxy: true,
+    trustProxy: config.trustProxy,
     bodyLimit: 1_000_000,
   });
 
   await app.register(helmet, {
-    contentSecurityPolicy: false,
     crossOriginEmbedderPolicy: false,
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'"],
+        styleSrc: ["'self'", "'unsafe-inline'"],
+        imgSrc: ["'self'", 'data:'],
+        connectSrc: ["'self'"],
+        baseUri: ["'none'"],
+        frameAncestors: ["'none'"],
+      },
+    },
   });
+
+  // Ограничения включаются точечно на чувствительных маршрутах.
+  await app.register(rateLimit, { global: false });
 
   const uiRoot = resolve(config.uiDir);
   const indexHtml = join(uiRoot, 'index.html');
   const uiBuilt = existsSync(indexHtml);
   if (uiBuilt) {
+    // Хэшированные ассеты кэшируем надолго, index.html — всегда свежий.
+    await app.register(fastifyStatic, {
+      root: join(uiRoot, 'assets'),
+      prefix: '/assets/',
+      decorateReply: false,
+      cacheControl: true,
+      maxAge: '1y',
+      immutable: true,
+    });
     await app.register(fastifyStatic, {
       root: uiRoot,
       prefix: '/',
-      cacheControl: true,
-      maxAge: '5m',
+      cacheControl: false,
+      maxAge: 0,
     });
   }
 

@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs';
+import { chmodSync, mkdirSync } from 'node:fs';
 import { loadConfig } from './config.js';
 import { createLogger } from './logger.js';
 import { SecretBox, resolveEncryptionKey } from './crypto.js';
@@ -21,7 +21,14 @@ async function main(): Promise<void> {
   const config = loadConfig();
   const logger = createLogger(config.logLevel);
 
-  mkdirSync(config.dataDir, { recursive: true });
+  // Секреты и БД должны быть доступны только владельцу процесса.
+  process.umask(0o077);
+  mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });
+  try {
+    chmodSync(config.dataDir, 0o700);
+  } catch {
+    // На некоторых bind-mount'ах chmod недоступен — не критично.
+  }
 
   const encryptionKey = resolveEncryptionKey(config.dataDir, config.encryptionKey);
   const secretBox = new SecretBox(encryptionKey);

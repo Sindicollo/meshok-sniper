@@ -59,6 +59,17 @@ const settingsSchema = z
   .strict();
 
 const probeQuery = z.object({ url: z.string().trim().min(8) });
+const limitQuery = z.object({
+  limit: z.coerce.number().int().min(1).max(500).default(100),
+});
+
+const SENSITIVE_RATE_LIMIT = {
+  rateLimit: { max: 10, timeWindow: '1 minute' },
+} as const;
+
+const FIRE_RATE_LIMIT = {
+  rateLimit: { max: 20, timeWindow: '1 minute' },
+} as const;
 
 export async function registerRoutes(app: AppServer, deps: RouteDeps): Promise<void> {
   const { repos } = deps;
@@ -83,7 +94,7 @@ export async function registerRoutes(app: AppServer, deps: RouteDeps): Promise<v
 
   app.get('/api/session', async () => deps.accountService.getSessionInfo());
 
-  app.post('/api/session/login', async (request) => {
+  app.post('/api/session/login', { config: SENSITIVE_RATE_LIMIT }, async (request) => {
     const body = loginSchema.parse(request.body ?? {});
     deps.accountService.saveCredentials(body.login, body.password);
     return deps.accountService.login(body.password);
@@ -91,7 +102,7 @@ export async function registerRoutes(app: AppServer, deps: RouteDeps): Promise<v
 
   app.post('/api/session/check', async () => deps.accountService.checkSession());
 
-  app.post('/api/session/import', async (request) => {
+  app.post('/api/session/import', { config: SENSITIVE_RATE_LIMIT }, async (request) => {
     const body = importSessionSchema.parse(request.body ?? {});
     return deps.accountService.importSession(body.cookie);
   });
@@ -228,7 +239,7 @@ export async function registerRoutes(app: AppServer, deps: RouteDeps): Promise<v
     return toSnipe(updated!);
   });
 
-  app.post('/api/snipes/:id/fire', async (request) => {
+  app.post('/api/snipes/:id/fire', { config: FIRE_RATE_LIMIT }, async (request) => {
     const { id } = idParam.parse(request.params);
     if (!repos.snipes.get(id)) throw new AppError('Снайп не найден', 'not_found', 404);
     requireAccount();
@@ -238,7 +249,7 @@ export async function registerRoutes(app: AppServer, deps: RouteDeps): Promise<v
     return { ok: true };
   });
 
-  app.post('/api/snipes/:id/resume', async (request) => {
+  app.post('/api/snipes/:id/resume', { config: FIRE_RATE_LIMIT }, async (request) => {
     const { id } = idParam.parse(request.params);
     if (!repos.snipes.get(id)) throw new AppError('Снайп не найден', 'not_found', 404);
     requireAccount();
@@ -260,16 +271,12 @@ export async function registerRoutes(app: AppServer, deps: RouteDeps): Promise<v
   });
 
   app.get('/api/bids', async (request) => {
-    const query = z
-      .object({ limit: z.coerce.number().int().min(1).max(500).default(100) })
-      .parse(request.query ?? {});
+    const query = limitQuery.parse(request.query ?? {});
     return { items: repos.bids.list(query.limit).map(toBid) };
   });
 
   app.get('/api/events', async (request) => {
-    const query = z
-      .object({ limit: z.coerce.number().int().min(1).max(500).default(100) })
-      .parse(request.query ?? {});
+    const query = limitQuery.parse(request.query ?? {});
     return { items: repos.events.list(query.limit).map(toEvent) };
   });
 

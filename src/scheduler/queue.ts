@@ -1,6 +1,6 @@
 import type { Logger } from '../logger.js';
 
-/** Последовательная очередь: один браузер — одна ставка за раз. */
+/** Последовательная очередь: ставки не выполняются параллельно. */
 export class TaskQueue {
   private tail: Promise<void> = Promise.resolve();
   private pending = 0;

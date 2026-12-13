@@ -4,11 +4,17 @@ services:
       context: .
       dockerfile: deploy/Dockerfile
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
     env_file:
       - .env
     environment:
       NODE_ENV: production
       HOST: 0.0.0.0
+      TRUST_PROXY: 'true'
       DATA_DIR: /data
       PORT: '3000'
     volumes:
