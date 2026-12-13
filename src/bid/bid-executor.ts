@@ -115,11 +115,11 @@ function mapBidResult(result: unknown): Omit<BidExecutionResult, 'screenshotPath
   if (code !== null) {
     const known = BID_RESULT_CODES[code];
     if (known) return known;
-    return { status: 'placed', message: `Ставка отправлена (код ${code})` };
+    return { status: 'error', message: `Неизвестный код ответа ставки: ${code}` };
   }
 
-  // API вернул объект без кода: считаем ставку принятой, но фиксируем ответ.
-  if (result && typeof result === 'object') {
+  // API вернул объект с явным флагом успеха.
+  if (result && typeof result === 'object' && (result as Record<string, unknown>)['ok'] === true) {
     const payload = result as Record<string, unknown>;
     const message =
       typeof payload['message'] === 'string'
@@ -129,8 +129,8 @@ function mapBidResult(result: unknown): Omit<BidExecutionResult, 'screenshotPath
   }
 
   return {
-    status: 'placed',
-    message: `Ставка отправлена${result === null ? '' : ` (${String(result)})`}`,
+    status: 'error',
+    message: `Неожиданный ответ API ставки: ${JSON.stringify(result)?.slice(0, 200) ?? String(result)}`,
   };
 }
 

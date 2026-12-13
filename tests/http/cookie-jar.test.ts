@@ -44,6 +44,7 @@ describe('CookieJar', () => {
 
     const jar = new CookieJar(path);
     jar.importHeader('sup_ses=abc', 'https://meshok.net/');
+    jar.flush();
 
     const reloaded = new CookieJar(path);
     expect(reloaded.headerFor('https://meshok.net/')).toContain('sup_ses=abc');

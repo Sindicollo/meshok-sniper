@@ -104,9 +104,10 @@ async function main(): Promise<void> {
     if (shuttingDown) return;
     shuttingDown = true;
     logger.info({ signal }, 'Останавливаем снайпер');
-    scheduler.stop();
+    await scheduler.stopAndDrain(8_000);
     await monitor.stop();
     await app.close().catch(() => {});
+    api.cookies.flush();
     db.close();
     process.exit(0);
   };

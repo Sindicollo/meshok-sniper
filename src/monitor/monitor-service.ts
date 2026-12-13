@@ -15,6 +15,7 @@ export class MonitorService {
   private timer: NodeJS.Timeout | null = null;
   private running = false;
   private stopped = true;
+  private currentTick: Promise<void> | null = null;
   private readonly warned = new Set<number>();
 
   constructor(
@@ -38,6 +39,11 @@ export class MonitorService {
       clearTimeout(this.timer);
       this.timer = null;
     }
+
+    // Дожидаемся текущего опроса, чтобы не закрыть БД под запросом.
+    if (this.currentTick) {
+      await this.currentTick.catch(() => {});
+    }
   }
 
   private schedule(delayMs: number): void {
@@ -55,12 +61,15 @@ export class MonitorService {
     }
 
     this.running = true;
+    const run = this.pollAll();
+    this.currentTick = run;
     try {
-      await this.pollAll();
+      await run;
     } catch (error) {
       this.logger.error({ err: error }, 'Ошибка тика мониторинга');
     } finally {
       this.running = false;
+      this.currentTick = null;
       this.schedule(this.nextDelay());
     }
   }
@@ -133,7 +142,10 @@ export class MonitorService {
 
     const patch: SnipePatch = {
       last_checked_at: now.toISOString(),
-      last_error: null,
+      // Не стираем причину ошибки у error/captcha/placed: она нужна в UI.
+      ...(snipe.status === 'scheduled' || snipe.status === 'firing'
+        ? { last_error: null }
+        : {}),
       ...(snapshot.title ? { title: snapshot.title } : {}),
       ...(endTime ? { end_time: endTime } : {}),
       ...(snapshot.currentPriceCents !== null

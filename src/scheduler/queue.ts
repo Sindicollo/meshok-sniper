@@ -11,6 +11,16 @@ export class TaskQueue {
     return this.pending;
   }
 
+  /** Дожидается текущих задач, но не дольше timeoutMs. */
+  async drain(timeoutMs = 10_000): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, timeoutMs);
+    });
+    await Promise.race([this.tail, timeout]);
+    if (timer) clearTimeout(timer);
+  }
+
   enqueue(label: string, task: () => Promise<void>): void {
     this.pending += 1;
     const run = async (): Promise<void> => {

@@ -243,6 +243,23 @@ describe('MeshokApi', () => {
     expect(fields.has('LOGIN')).toBe(false);
   });
 
+  it('превращает сетевой сбой в NetworkError и повторяет чтение', async () => {
+    const fetchMock = vi.fn(async (url: string | URL) => {
+      if (String(url) === `${BASE}/`) {
+        return htmlWithConfig({ pow: { isEnabled: false }, axios: { baseURL: '/api' } });
+      }
+      throw new TypeError('fetch failed');
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(makeApi().getLot(1)).rejects.toMatchObject({
+      errorName: 'NetworkError',
+      httpStatus: 502,
+    });
+    // 1 запрос конфигурации + 3 попытки чтения лота.
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
   it('распознаёт Cloudflare-челлендж вместо JSON', async () => {
     vi.stubGlobal(
       'fetch',
@@ -299,6 +316,7 @@ describe('MeshokApi', () => {
       logger: createLogger('silent'),
     });
     await api.login('a@b.c', 'x');
+    api.cookies.flush();
 
     const stored = JSON.parse(readFileSync(cookiePath, 'utf8')) as Array<{ name: string }>;
     expect(stored.some((cookie) => cookie.name === 'a')).toBe(true);

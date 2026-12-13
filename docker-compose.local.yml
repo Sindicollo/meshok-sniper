@@ -13,13 +13,15 @@ services:
         required: false
     environment:
       NODE_ENV: production
+      HOST: 0.0.0.0
       DATA_DIR: /data
       PORT: '3000'
       LOG_LEVEL: info
     ports:
-      - '3000:3000'
+      - '127.0.0.1:3000:3000'
     volumes:
       - ./data:/data
+    stop_grace_period: 45s
     healthcheck:
       test:
         [

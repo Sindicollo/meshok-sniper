@@ -8,10 +8,12 @@ services:
       - .env
     environment:
       NODE_ENV: production
+      HOST: 0.0.0.0
       DATA_DIR: /data
       PORT: '3000'
     volumes:
       - ./data:/data
+    stop_grace_period: 45s
     expose:
       - '3000'
     healthcheck:

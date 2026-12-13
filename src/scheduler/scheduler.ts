@@ -51,6 +51,12 @@ export class Scheduler {
     }
   }
 
+  /** Останавливает приём задач и ждёт завершения текущих ставок. */
+  async stopAndDrain(timeoutMs = 10_000): Promise<void> {
+    this.stop();
+    await this.queue.drain(timeoutMs);
+  }
+
   private loop(): void {
     if (this.stopped) return;
     this.timer = setTimeout(() => {
@@ -195,7 +201,7 @@ export class Scheduler {
           fresh.id,
           fresh.max_price_cents,
         );
-        await this.notifier.notify(
+        void this.notifier.notify(
           `✅ <b>Ставка сделана</b> (лот ${fresh.item_id}) на ${label}. ${result.message}`,
         );
       } else if (result.status === 'captcha') {
@@ -204,7 +210,7 @@ export class Scheduler {
           last_error: result.message,
         });
         this.repos.events.add('warn', 'captcha', result.message, fresh.id, fresh.max_price_cents);
-        await this.notifier.notify(
+        void this.notifier.notify(
           `🛑 <b>Требуется CAPTCHA</b> (лот ${fresh.item_id}). Поставьте вручную на meshok.net или повторите после проверки.`,
         );
       } else {
@@ -214,7 +220,7 @@ export class Scheduler {
           last_error: result.message,
         });
         this.repos.events.add('error', 'bid_failed', result.message, fresh.id, fresh.max_price_cents);
-        await this.notifier.notify(
+        void this.notifier.notify(
           `❌ <b>Ставка не прошла</b> (лот ${fresh.item_id}): ${result.message}`,
         );
       }
@@ -235,7 +241,7 @@ export class Scheduler {
         fresh.id,
         fresh.max_price_cents,
       );
-      await this.notifier.notify(
+      void this.notifier.notify(
         `${isCaptcha ? '🛑' : '❌'} <b>Лот ${fresh.item_id}</b>: ${message}`,
       );
       this.logger.error({ err: error, snipeId: fresh.id }, 'Исключение при ставке');

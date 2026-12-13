@@ -111,7 +111,9 @@ export class MeshokApi {
   async getSiteConfig(force = false): Promise<SiteConfig> {
     if (this.siteConfig && !force) return this.siteConfig;
 
-    const response = await this.request(`${this.config.baseUrl}/`, { method: 'GET', json: false });
+    const response = await this.withRetry(() =>
+      this.request(`${this.config.baseUrl}/`, { method: 'GET', json: false }),
+    );
     const html = await response.text();
     if (looksLikeChallenge(html, response.status)) {
       throw new MeshokApiError(
@@ -268,11 +270,31 @@ export class MeshokApi {
     if (!Number.isInteger(id) || id <= 0) {
       throw new MeshokApiError(`Некорректный id лота: ${lotId}`, 'InvalidArgument', 400);
     }
-    return this.command<LotInfo>(MESHOK.commands.getLot, { lotId: id });
+    return this.withRetry(() =>
+      this.command<LotInfo>(MESHOK.commands.getLot, { lotId: id }),
+    );
   }
 
   async makeBid(itemId: number, bidRubles: number): Promise<unknown> {
     return this.command(MESHOK.commands.makeBid, { itemId, bid: bidRubles });
+  }
+
+  /** Повторяет только идемпотентные операции при сетевых сбоях. */
+  private async withRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
+    let lastError: unknown;
+
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      try {
+        return await fn();
+      } catch (error) {
+        lastError = error;
+        const retryable = error instanceof MeshokApiError && error.errorName === 'NetworkError';
+        if (!retryable || attempt === attempts - 1) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 150 * (attempt + 1)));
+      }
+    }
+
+    throw lastError;
   }
 
   async timecode(): Promise<number> {
@@ -382,12 +404,24 @@ export class MeshokApi {
 
     // С прокси обязательно используем undici-fetch: глобальный fetch не принимает
     // dispatcher из другого экземпляра undici (UND_ERR_INVALID_ARG).
-    const response: HttpResponse = this.dispatcher
-      ? await undiciFetch(url, {
-          ...base,
-          dispatcher: this.dispatcher,
-        } as unknown as Parameters<typeof undiciFetch>[1])
-      : await fetch(url, base);
+    let response: HttpResponse;
+    try {
+      response = this.dispatcher
+        ? await undiciFetch(url, {
+            ...base,
+            dispatcher: this.dispatcher,
+          } as unknown as Parameters<typeof undiciFetch>[1])
+        : await fetch(url, base);
+    } catch (error) {
+      if (error instanceof Error && error.name === 'TimeoutError') {
+        throw new MeshokApiError('Таймаут запроса к meshok.net', 'TimeoutError', 504);
+      }
+      throw new MeshokApiError(
+        `Сеть недоступна: ${error instanceof Error ? error.message : String(error)}`,
+        'NetworkError',
+        502,
+      );
+    }
 
     this.cookies.setFromResponse(response.headers, url);
     return response;

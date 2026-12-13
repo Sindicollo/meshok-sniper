@@ -22,6 +22,7 @@ interface SetCookieHeaders {
  */
 export class CookieJar {
   private readonly cookies = new Map<string, StoredCookie>();
+  private persistTimer: NodeJS.Timeout | null = null;
 
   constructor(private readonly filePath: string | null = null) {
     this.load();
@@ -53,7 +54,7 @@ export class CookieJar {
       }
     }
 
-    if (changed) this.persist();
+    if (changed) this.schedulePersist();
   }
 
   /** Заголовок Cookie для указанного URL. */
@@ -101,13 +102,22 @@ export class CookieJar {
       imported += 1;
     }
 
-    if (imported > 0) this.persist();
+    if (imported > 0) this.schedulePersist();
     return imported;
+  }
+
+  /** Принудительный сброс на диск (вызывать при остановке приложения). */
+  flush(): void {
+    if (this.persistTimer) {
+      clearTimeout(this.persistTimer);
+      this.persistTimer = null;
+    }
+    this.persist();
   }
 
   clear(): void {
     this.cookies.clear();
-    this.persist();
+    this.flush();
   }
 
   private matchesHost(host: string, cookie: StoredCookie): boolean {
@@ -184,6 +194,15 @@ export class CookieJar {
     } catch {
       // Повреждённый файл — начинаем с пустых cookies.
     }
+  }
+
+  private schedulePersist(): void {
+    if (this.persistTimer) return;
+    this.persistTimer = setTimeout(() => {
+      this.persistTimer = null;
+      this.persist();
+    }, 5_000);
+    this.persistTimer.unref?.();
   }
 
   private persist(): void {

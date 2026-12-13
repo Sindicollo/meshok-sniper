@@ -212,6 +212,25 @@ describe('API снайпера', () => {
     expect(response.json().maxPrice).toBe(3100);
   });
 
+  it('запрещает отмену и удаление во время ставки', async () => {
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/snipes',
+      payload: { url: 'https://meshok.net/item/559', maxPrice: 100 },
+    });
+    const id = created.json().id as number;
+    repos.snipes.update(id, { status: 'firing' });
+
+    const cancel = await app.inject({ method: 'POST', url: `/api/snipes/${id}/cancel` });
+    expect(cancel.statusCode).toBe(409);
+    expect(cancel.json().code).toBe('bid_in_flight');
+
+    const remove = await app.inject({ method: 'DELETE', url: `/api/snipes/${id}` });
+    expect(remove.statusCode).toBe(409);
+
+    repos.snipes.remove(id);
+  });
+
   it('сохраняет и читает настройки', async () => {
     const saved = await app.inject({
       method: 'PUT',
@@ -304,6 +323,21 @@ describe('API снайпера', () => {
     const response = await app.inject({ method: 'POST', url: `/api/snipes/${id}/fire` });
     expect(response.statusCode).toBe(409);
     expect(response.json().code).toBe('account_not_configured');
+  });
+
+  it('разрешает ручную ставку при импортированной сессии без пароля', async () => {
+    const account = repos.accounts.upsert('session@example.com', null);
+    repos.accounts.setSession(account.id, { state: 'ok' });
+
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/snipes',
+      payload: { url: 'https://meshok.net/item/558', maxPrice: 100 },
+    });
+    const id = created.json().id as number;
+
+    const response = await app.inject({ method: 'POST', url: `/api/snipes/${id}/fire` });
+    expect(response.statusCode).toBe(200);
   });
 
   it('прокидывает ручную ставку в планировщик', async () => {

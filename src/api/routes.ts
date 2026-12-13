@@ -65,9 +65,9 @@ export async function registerRoutes(app: AppServer, deps: RouteDeps): Promise<v
 
   const requireAccount = (): void => {
     const account = repos.accounts.getPrimary();
-    if (!account || !account.password_enc) {
+    if (!account || (!account.password_enc && account.session_state !== 'ok')) {
       throw new AppError(
-        'Сначала настройте аккаунт meshok: Настройки → Аккаунт meshok → логин и пароль.',
+        'Сначала настройте аккаунт meshok: логин/пароль или импорт cookie в настройках.',
         'account_not_configured',
         409,
       );
@@ -210,6 +210,9 @@ export async function registerRoutes(app: AppServer, deps: RouteDeps): Promise<v
     const { id } = idParam.parse(request.params);
     const existing = repos.snipes.get(id);
     if (!existing) throw new AppError('Снайп не найден', 'not_found', 404);
+    if (existing.status === 'firing') {
+      throw new AppError('Ставка выполняется — дождитесь результата', 'bid_in_flight', 409);
+    }
 
     const updated = repos.snipes.update(id, {
       status: 'cancelled',
@@ -247,6 +250,10 @@ export async function registerRoutes(app: AppServer, deps: RouteDeps): Promise<v
 
   app.delete('/api/snipes/:id', async (request) => {
     const { id } = idParam.parse(request.params);
+    const existing = repos.snipes.get(id);
+    if (existing?.status === 'firing') {
+      throw new AppError('Ставка выполняется — удаление запрещено', 'bid_in_flight', 409);
+    }
     const removed = repos.snipes.remove(id);
     if (!removed) throw new AppError('Снайп не найден', 'not_found', 404);
     return { ok: true };
