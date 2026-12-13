@@ -147,14 +147,26 @@ export class Scheduler {
         next_fire_time: null,
         last_error: 'Торги уже завершены — ставка не отправлена',
       });
-      this.repos.events.add('error', 'too_late', 'Торги завершены до выстрела', fresh.id);
+      this.repos.events.add(
+        'error',
+        'too_late',
+        'Торги завершены до выстрела',
+        fresh.id,
+        fresh.max_price_cents,
+      );
       return;
     }
 
     const label = formatRub(fresh.max_price_cents);
     this.repos.snipes.update(fresh.id, { status: 'firing', last_error: null });
     const bid = this.repos.bids.create(fresh.id, fresh.max_price_cents);
-    this.repos.events.add('info', 'bid_started', `Отправляем ставку ${label}`, fresh.id);
+    this.repos.events.add(
+      'info',
+      'bid_started',
+      `Отправляем ставку ${label}`,
+      fresh.id,
+      fresh.max_price_cents,
+    );
 
     try {
       await this.accountService.ensureLoggedIn();
@@ -176,7 +188,13 @@ export class Scheduler {
           next_fire_time: null,
           last_error: null,
         });
-        this.repos.events.add('info', 'bid_placed', result.message, fresh.id);
+        this.repos.events.add(
+          'info',
+          'bid_placed',
+          result.message,
+          fresh.id,
+          fresh.max_price_cents,
+        );
         await this.notifier.notify(
           `✅ <b>Ставка сделана</b> (лот ${fresh.item_id}) на ${label}. ${result.message}`,
         );
@@ -185,7 +203,7 @@ export class Scheduler {
           status: 'captcha',
           last_error: result.message,
         });
-        this.repos.events.add('warn', 'captcha', result.message, fresh.id);
+        this.repos.events.add('warn', 'captcha', result.message, fresh.id, fresh.max_price_cents);
         await this.notifier.notify(
           `🛑 <b>Требуется CAPTCHA</b> (лот ${fresh.item_id}). Поставьте вручную на meshok.net или повторите после проверки.`,
         );
@@ -195,7 +213,7 @@ export class Scheduler {
           next_fire_time: null,
           last_error: result.message,
         });
-        this.repos.events.add('error', 'bid_failed', result.message, fresh.id);
+        this.repos.events.add('error', 'bid_failed', result.message, fresh.id, fresh.max_price_cents);
         await this.notifier.notify(
           `❌ <b>Ставка не прошла</b> (лот ${fresh.item_id}): ${result.message}`,
         );
@@ -210,7 +228,13 @@ export class Scheduler {
         next_fire_time: null,
         last_error: message,
       });
-      this.repos.events.add(isCaptcha ? 'warn' : 'error', 'bid_exception', message, fresh.id);
+      this.repos.events.add(
+        isCaptcha ? 'warn' : 'error',
+        'bid_exception',
+        message,
+        fresh.id,
+        fresh.max_price_cents,
+      );
       await this.notifier.notify(
         `${isCaptcha ? '🛑' : '❌'} <b>Лот ${fresh.item_id}</b>: ${message}`,
       );

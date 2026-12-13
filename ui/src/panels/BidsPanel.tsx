@@ -51,7 +51,7 @@ export function BidsPanel(): JSX.Element {
         <thead>
           <tr>
             <th>Время (МСК)</th>
-            <th>Снайп</th>
+            <th>Лот</th>
             <th>Сумма</th>
             <th>Статус</th>
             <th>Сообщение</th>
@@ -61,7 +61,16 @@ export function BidsPanel(): JSX.Element {
           {bids.map((bid) => (
             <tr key={bid.id}>
               <td>{formatDateTime(bid.requestedAt)}</td>
-              <td>#{bid.snipeId}</td>
+              <td className="cell-lot">
+                {bid.snipeUrl ? (
+                  <a href={bid.snipeUrl} target="_blank" rel="noreferrer">
+                    {bid.snipeTitle ?? `#${bid.snipeId}`}
+                  </a>
+                ) : (
+                  (bid.snipeTitle ?? `#${bid.snipeId}`)
+                )}
+                {bid.snipeItemId && <div className="lot-id">#{bid.snipeItemId}</div>}
+              </td>
               <td>{formatMoney(bid.amount)}</td>
               <td>
                 <span className={`status status-${bid.status}`}>{STATUS_LABELS[bid.status]}</span>

@@ -19,6 +19,7 @@ export class HttpItemProvider implements ItemProvider {
 
     return {
       itemId,
+      title: lot.title ?? null,
       endTime: lot.endDate ? new Date(lot.endDate) : null,
       currentPriceCents: toCents(lot.price),
       bidsCount: Number.isFinite(lot.bidsCount) ? lot.bidsCount : null,

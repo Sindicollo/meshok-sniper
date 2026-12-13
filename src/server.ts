@@ -54,6 +54,17 @@ export async function buildServer(deps: ServerDeps): Promise<AppServer> {
       return reply.code(error.httpStatus).send({ error: error.message, code: error.code });
     }
 
+    // Ошибки Fastify (битый JSON, пустое тело, слишком большой body и т.п.)
+    // должны возвращаться клиенту с их статусом, а не превращаться в 500.
+    const statusCode =
+      typeof error === 'object' && error !== null && 'statusCode' in error
+        ? (error as { statusCode?: unknown }).statusCode
+        : undefined;
+    if (typeof statusCode === 'number' && statusCode >= 400 && statusCode < 500) {
+      const message = error instanceof Error ? error.message : 'Некорректный запрос';
+      return reply.code(statusCode).send({ error: message });
+    }
+
     logger.error(
       { err: error, method: request.method, url: request.url },
       'Необработанная ошибка запроса',

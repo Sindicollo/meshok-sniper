@@ -6,7 +6,7 @@ import type {
   SnipeStatus,
   Settings,
 } from '../../shared/types.js';
-import type { BidRow, EventRow, SnipeRow } from '../db/repositories.js';
+import type { BidWithSnipeRow, EventWithSnipeRow, SnipeRow } from '../db/repositories.js';
 import type { Config } from '../config.js';
 import { centsToRub } from '../domain/money.js';
 
@@ -35,6 +35,7 @@ export function toSnipe(row: SnipeRow): Snipe {
     id: row.id,
     url: row.url,
     itemId: row.item_id,
+    title: row.title,
     maxPrice: centsToRub(row.max_price_cents),
     secondsBefore: row.seconds_before,
     status: asSnipeStatus(row.status),
@@ -52,10 +53,13 @@ export function toSnipe(row: SnipeRow): Snipe {
   };
 }
 
-export function toBid(row: BidRow): Bid {
+export function toBid(row: BidWithSnipeRow): Bid {
   return {
     id: row.id,
     snipeId: row.snipe_id,
+    snipeTitle: row.snipe_title,
+    snipeItemId: row.snipe_item_id,
+    snipeUrl: row.snipe_url,
     amount: centsToRub(row.amount_cents),
     status: asBidStatus(row.status),
     message: row.message,
@@ -65,12 +69,16 @@ export function toBid(row: BidRow): Bid {
   };
 }
 
-export function toEvent(row: EventRow): EventEntry {
+export function toEvent(row: EventWithSnipeRow): EventEntry {
   return {
     id: row.id,
     level: row.level,
     type: row.type,
     snipeId: row.snipe_id,
+    snipeTitle: row.snipe_title,
+    snipeItemId: row.snipe_item_id,
+    snipeUrl: row.snipe_url,
+    amount: row.amount_cents === null ? null : centsToRub(row.amount_cents),
     message: row.message,
     createdAt: row.created_at,
   };

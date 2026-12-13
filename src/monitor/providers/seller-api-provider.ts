@@ -59,6 +59,7 @@ export class SellerApiProvider implements ItemProvider {
 
     return {
       itemId,
+      title: null,
       endTime: parseMeshokDateTime(result.endDateTime),
       currentPriceCents: parseMoneyToCents(result.currentPrice),
       bidsCount,

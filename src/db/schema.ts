@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS snipes (
   account_id          INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
   url                 TEXT    NOT NULL,
   item_id             TEXT    NOT NULL,
+  title               TEXT,
   max_price_cents     INTEGER NOT NULL,
   seconds_before      INTEGER NOT NULL DEFAULT 30,
   status              TEXT    NOT NULL DEFAULT 'scheduled',
@@ -52,6 +53,7 @@ CREATE TABLE IF NOT EXISTS events (
   level      TEXT    NOT NULL DEFAULT 'info',
   type       TEXT    NOT NULL,
   snipe_id   INTEGER,
+  amount_cents INTEGER,
   message    TEXT    NOT NULL,
   created_at TEXT    NOT NULL
 );

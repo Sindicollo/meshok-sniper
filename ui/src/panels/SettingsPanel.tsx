@@ -9,6 +9,7 @@ interface Props {
   onSaveSettings: (patch: Partial<Settings>) => Promise<void>;
   onLogin: (login: string, password?: string) => Promise<void>;
   onCheckSession: () => Promise<void>;
+  onImportSession: (cookie: string) => Promise<void>;
   onTelegramTest: () => Promise<void>;
 }
 
@@ -18,6 +19,7 @@ export function SettingsPanel(props: Props): JSX.Element {
   return (
     <div className="stack">
       <AccountSection {...props} />
+      <SessionImportSection {...props} />
       <SniperSection {...props} />
       <MonitoringSection {...props} />
       <TelegramSection {...props} />
@@ -133,6 +135,73 @@ function AccountSection({ session, onLogin }: Props): JSX.Element {
           {busy ? 'Входим…' : 'Сохранить и войти'}
         </button>
       </form>
+      {message && <p className="form-success">{message}</p>}
+    </section>
+  );
+}
+
+function SessionImportSection({ session, onImportSession }: Props): JSX.Element {
+  const [cookie, setCookie] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+
+  const submit = async (): Promise<void> => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      await onImportSession(cookie.trim());
+      setCookie('');
+      setMessage('Сессия импортирована и подтверждена');
+    } catch {
+      // Ошибка показывается общим баннером.
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="card">
+      <h2>Вход без пароля: импорт сессии из браузера</h2>
+      <p className="muted">
+        Если вход по паролю не проходит (Google-аккаунт или CAPTCHA в API), войдите на
+        meshok.net в браузере и скопируйте cookie оттуда. В снайпере это заменит логин и
+        пароль.
+      </p>
+      <ol className="muted helper-list">
+        <li>Откройте meshok.net в браузере — вы должны быть авторизованы.</li>
+        <li>F12 → вкладка Network → обновите страницу → выберите любой запрос к meshok.net.</li>
+        <li>
+          В Request Headers найдите <code>cookie</code>, скопируйте всё значение (строка вида
+          <code> sup_ses=…; PHPSESSID=…</code>).
+        </li>
+        <li>Вставьте в поле ниже и нажмите «Импортировать».</li>
+      </ol>
+
+      <label className="field">
+        <span>Заголовок Cookie</span>
+        <textarea
+          rows={3}
+          value={cookie}
+          onChange={(event) => setCookie(event.target.value)}
+          placeholder="sup_ses=...; PHPSESSID=...; la=..."
+        />
+      </label>
+
+      <div className="row">
+        <button
+          type="button"
+          className="btn btn-primary"
+          disabled={busy || cookie.trim().length < 10}
+          onClick={() => void submit()}
+        >
+          {busy ? 'Проверяем…' : 'Импортировать и проверить'}
+        </button>
+        <span className="muted">
+          Текущий статус:{' '}
+          {session.state === 'ok' ? 'сессия активна' : 'нет активной сессии'}
+        </span>
+      </div>
+
       {message && <p className="form-success">{message}</p>}
     </section>
   );

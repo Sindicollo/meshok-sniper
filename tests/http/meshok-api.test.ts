@@ -2,7 +2,11 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MeshokApi, MeshokApiError } from '../../src/http/meshok-api.js';
+import {
+  MeshokApi,
+  MeshokApiError,
+  extractAuthFormHiddenInputs,
+} from '../../src/http/meshok-api.js';
 import { createLogger } from '../../src/logger.js';
 
 const BASE = 'https://meshok.test';
@@ -150,6 +154,93 @@ describe('MeshokApi', () => {
       httpStatus: 401,
     });
     await expect(api.getUser()).resolves.toBeNull();
+  });
+
+  it('входит через legacy-форму, если API требует CAPTCHA (код 3)', async () => {
+    const fetchMock = vi.fn(async (url: string | URL, init?: RequestInit) => {
+      const href = String(url);
+      if (href === `${BASE}/`) {
+        return htmlWithConfig({ pow: { isEnabled: false }, axios: { baseURL: '/api' } });
+      }
+      if (href.endsWith('/command/auth/login')) {
+        return jsonResponse(
+          {
+            error: {
+              name: 'LoginError',
+              message: 'User is not authorized',
+              httpCode: 401,
+              info: { code: 3 },
+            },
+          },
+          401,
+        );
+      }
+      if (href === `${BASE}/profile.php` && init?.method === 'GET') {
+        return new Response(
+          `<html><body><form action="/profile.php" method="POST" id="authForm">
+             <input type="hidden" name="auth" value="1">
+             <input type="hidden" name="what" value="">
+             <input type="hidden" name="good" value="0">
+           </form></body></html>`,
+          { status: 200, headers: { 'content-type': 'text/html' } },
+        );
+      }
+      if (href === `${BASE}/profile.php`) {
+        const body = String(init?.body);
+        expect(body).toContain('LOGIN=buyer%40example.com');
+        expect(body).toContain('password=secret');
+        expect(body).toContain('auth=1');
+        expect(body).toContain('good=0');
+        return new Response('<html><body>Выход</body></html>', {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        });
+      }
+      if (href.endsWith('/command/auth/get-user')) {
+        return jsonResponse({ result: { id: 1, email: 'buyer@example.com' } });
+      }
+      throw new Error(`Неожиданный URL: ${href}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(makeApi().login('buyer@example.com', 'secret')).resolves.toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+  });
+
+  it('импортирует cookie сессии и проверяет пользователя', async () => {
+    const fetchMock = vi.fn(async (url: string | URL) => {
+      const href = String(url);
+      if (href === `${BASE}/`) {
+        return htmlWithConfig({ pow: { isEnabled: false }, axios: { baseURL: '/api' } });
+      }
+      if (href.endsWith('/command/auth/get-user')) {
+        return jsonResponse({ result: { id: 1, email: 'buyer@example.com' } });
+      }
+      throw new Error(`Неожиданный URL: ${href}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const api = makeApi();
+    const user = await api.importSessionCookie('sup_ses=abc; PHPSESSID=def');
+
+    expect(user).toMatchObject({ email: 'buyer@example.com' });
+    const [, init] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
+    expect((init.headers as Record<string, string>).cookie).toContain('sup_ses=abc');
+  });
+
+  it('извлекает hidden-поля формы входа', () => {
+    const html = `<form action="/profile.php" method="POST" id="authForm">
+      <input type="hidden" name="auth" value="1">
+      <input type="hidden" name="good" value="0">
+      <input type="hidden" name='what' value='b&amp;c'>
+      <input type="email" name="LOGIN" value="">
+    </form>`;
+
+    const fields = extractAuthFormHiddenInputs(html);
+    expect(fields.get('auth')).toBe('1');
+    expect(fields.get('good')).toBe('0');
+    expect(fields.get('what')).toBe('b&c');
+    expect(fields.has('LOGIN')).toBe(false);
   });
 
   it('распознаёт Cloudflare-челлендж вместо JSON', async () => {

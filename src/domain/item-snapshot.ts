@@ -1,5 +1,6 @@
 export interface ItemSnapshot {
   itemId: string;
+  title: string | null;
   endTime: Date | null;
   currentPriceCents: number | null;
   bidsCount: number | null;
@@ -17,6 +18,7 @@ export interface ItemProvider {
 export function emptySnapshot(itemId: string, source: string): ItemSnapshot {
   return {
     itemId,
+    title: null,
     endTime: null,
     currentPriceCents: null,
     bidsCount: null,

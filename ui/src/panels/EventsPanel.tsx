@@ -1,7 +1,7 @@
 import { useEffect, useState, type JSX } from 'react';
 import type { EventEntry } from '@shared/types';
 import { api } from '../api';
-import { formatDateTime } from '../format';
+import { formatDateTime, formatMoney } from '../format';
 
 const LEVEL_LABELS: Record<EventEntry['level'], string> = {
   info: 'Инфо',
@@ -51,7 +51,20 @@ export function EventsPanel(): JSX.Element {
           <span className="event-level">{LEVEL_LABELS[event.level]}</span>
           <span className="event-type">{event.type}</span>
           <span className="event-message">
-            {event.snipeId !== null && <strong>#{event.snipeId} </strong>}
+            {event.snipeId !== null && (
+              <strong>
+                {event.snipeUrl ? (
+                  <a href={event.snipeUrl} target="_blank" rel="noreferrer">
+                    {event.snipeTitle ?? `#${event.snipeId}`}
+                  </a>
+                ) : (
+                  (event.snipeTitle ?? `#${event.snipeId}`)
+                )}{' '}
+              </strong>
+            )}
+            {event.amount !== null && (
+              <span className="event-amount">{formatMoney(event.amount)}</span>
+            )}
             {event.message}
           </span>
         </li>

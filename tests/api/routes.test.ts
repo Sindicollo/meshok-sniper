@@ -59,6 +59,14 @@ describe('API снайпера', () => {
         lastCheckAt: null,
         lastError: null,
       }),
+      importSession: vi.fn().mockResolvedValue({
+        login: 'buyer@example.com',
+        passwordSet: true,
+        state: 'ok' as const,
+        lastLoginAt: null,
+        lastCheckAt: null,
+        lastError: null,
+      }),
     } as unknown as AccountService;
 
     const scheduler = {
@@ -186,6 +194,24 @@ describe('API снайпера', () => {
     expect(response.json().status).toBe('cancelled');
   });
 
+  it('перевзводит отменённый снайп при изменении максимума', async () => {
+    const list = await app.inject({ method: 'GET', url: '/api/snipes' });
+    const cancelled = (list.json().items as Array<{ id: number; status: string }>).find(
+      (item) => item.status === 'cancelled',
+    );
+    expect(cancelled).toBeDefined();
+
+    const response = await app.inject({
+      method: 'PATCH',
+      url: `/api/snipes/${cancelled!.id}`,
+      payload: { maxPrice: 3100 },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json().status).toBe('scheduled');
+    expect(response.json().maxPrice).toBe(3100);
+  });
+
   it('сохраняет и читает настройки', async () => {
     const saved = await app.inject({
       method: 'PUT',
@@ -210,6 +236,36 @@ describe('API снайпера', () => {
   it('отдаёт 404 для неизвестного API', async () => {
     const response = await app.inject({ method: 'GET', url: '/api/unknown' });
     expect(response.statusCode).toBe(404);
+  });
+
+  it('импортирует сессию через API', async () => {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/session/import',
+      payload: { cookie: 'sup_ses=abc123def456' },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json().state).toBe('ok');
+  });
+
+  it('отклоняет слишком короткий cookie', async () => {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/session/import',
+      payload: { cookie: 'abc' },
+    });
+    expect(response.statusCode).toBe(400);
+  });
+
+  it('возвращает 400 на пустое JSON-тело, а не 500', async () => {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/session/check',
+      headers: { 'content-type': 'application/json' },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.json().error).toContain('Body cannot be empty');
   });
 
   it('проверяет доступность в health', async () => {
@@ -237,7 +293,21 @@ describe('API снайпера', () => {
     expect(Array.isArray(body.attempts)).toBe(true);
   });
 
+  it('не запускает ставку без настроенного аккаунта', async () => {
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/snipes',
+      payload: { url: 'https://meshok.net/item/556', maxPrice: 100 },
+    });
+    const id = created.json().id as number;
+
+    const response = await app.inject({ method: 'POST', url: `/api/snipes/${id}/fire` });
+    expect(response.statusCode).toBe(409);
+    expect(response.json().code).toBe('account_not_configured');
+  });
+
   it('прокидывает ручную ставку в планировщик', async () => {
+    repos.accounts.upsert('buyer@example.com', 'test-encrypted-password');
     const created = await app.inject({
       method: 'POST',
       url: '/api/snipes',

@@ -134,6 +134,7 @@ export class MonitorService {
     const patch: SnipePatch = {
       last_checked_at: now.toISOString(),
       last_error: null,
+      ...(snapshot.title ? { title: snapshot.title } : {}),
       ...(endTime ? { end_time: endTime } : {}),
       ...(snapshot.currentPriceCents !== null
         ? { current_price_cents: snapshot.currentPriceCents }
@@ -187,7 +188,28 @@ export class MonitorService {
       patch.last_error = `Текущая цена ${formatRub(snapshot.currentPriceCents)} не ниже максимума ${formatRub(
         snipe.max_price_cents,
       )} — ставка невозможна`;
-      this.repos.events.add('error', 'max_price_too_low', patch.last_error, snipe.id);
+      this.repos.events.add(
+        'error',
+        'max_price_too_low',
+        patch.last_error,
+        snipe.id,
+        snipe.max_price_cents,
+      );
+      void this.notifier.notify(`⚠️ <b>Лот ${snipe.item_id}</b>: ${patch.last_error}`);
+    }
+
+    // Нас перебили после собственной ставки: цена ушла выше максимума.
+    if (
+      snipe.status === 'placed' &&
+      snapshot.currentPriceCents !== null &&
+      snapshot.currentPriceCents > snipe.max_price_cents
+    ) {
+      patch.status = 'error';
+      patch.next_fire_time = null;
+      patch.last_error = `Вас перебили: текущая цена ${formatRub(
+        snapshot.currentPriceCents,
+      )} выше максимума ${formatRub(snipe.max_price_cents)}`;
+      this.repos.events.add('error', 'outbid', patch.last_error, snipe.id, snipe.max_price_cents);
       void this.notifier.notify(`⚠️ <b>Лот ${snipe.item_id}</b>: ${patch.last_error}`);
     }
 
@@ -201,7 +223,13 @@ export class MonitorService {
       const message = `Максимум ${formatRub(snipe.max_price_cents)} не ниже блиц-цены ${formatRub(
         snapshot.strikePriceCents,
       )}: лот будет выкуплен сразу`;
-      this.repos.events.add('warn', 'strike_price_risk', message, snipe.id);
+      this.repos.events.add(
+        'warn',
+        'strike_price_risk',
+        message,
+        snipe.id,
+        snipe.max_price_cents,
+      );
       void this.notifier.notify(`💸 <b>Лот ${snipe.item_id}</b>: ${message}`);
     }
 

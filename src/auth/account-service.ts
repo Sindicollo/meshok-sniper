@@ -8,9 +8,17 @@ import { AppError, CaptchaRequiredError, NotLoggedInError } from '../errors.js';
 
 const LOGIN_ERROR_CODES: Record<number, string> = {
   2: 'Неверный e-mail или пароль',
-  3: 'Неверный e-mail или пароль',
-  4: 'Требуется CAPTCHA при входе',
-  5: 'Аккаунт заблокирован',
+  3: 'Мешок запросил CAPTCHA при входе. Попробуйте ещё раз через минуту или войдите с другого IP.',
+  4: 'Слишком давно не входили в аккаунт — требуется подтверждение',
+  5: 'Требуется код подтверждения по SMS',
+  6: 'Требуется код подтверждения по e-mail',
+  7: 'Превышено число попыток ввода кода',
+  8: 'Неверный код подтверждения',
+  9: 'Не удалось отправить SMS с кодом',
+  10: 'Аккаунт заблокирован администрацией',
+  11: 'Домен e-mail запрещён на Мешке',
+  12: 'Требуется подтверждение звонком',
+  13: 'Требуется привязать номер телефона',
 };
 
 /**
@@ -122,6 +130,49 @@ export class AccountService {
     return this.getSessionInfo();
   }
 
+  /**
+   * Вход без пароля: импорт cookies из браузера, где пользователь уже авторизован.
+   * Решает случаи Google-входа и CAPTCHA на API-логине.
+   */
+  async importSession(cookieHeader: string): Promise<SessionInfo> {
+    const header = cookieHeader.trim();
+    if (!header) {
+      throw new AppError('Вставьте cookie из браузера', 'cookie_required', 422);
+    }
+
+    const account = this.repos.accounts.getPrimary();
+
+    try {
+      const user = await this.api.importSessionCookie(header);
+      if (!user) {
+        throw new NotLoggedInError(
+          'Cookie не подтвердили сессию. Скопируйте заголовок Cookie из запроса к meshok.net заново.',
+        );
+      }
+
+      const login = extractUserLogin(user) ?? account?.login ?? 'session';
+      const saved = this.repos.accounts.upsert(login, null);
+      this.repos.accounts.setSession(saved.id, {
+        state: 'ok',
+        lastError: null,
+        touchLogin: true,
+        touchCheck: true,
+      });
+      this.logger.info({ login }, 'Сессия meshok импортирована из браузера');
+      return this.getSessionInfo();
+    } catch (error) {
+      if (account) {
+        this.repos.accounts.setSession(account.id, {
+          state: 'expired',
+          lastError: error instanceof Error ? error.message : String(error),
+          touchCheck: true,
+        });
+      }
+      this.logger.warn({ err: error }, 'Не удалось импортировать сессию meshok');
+      throw error;
+    }
+  }
+
   /** Гарантирует авторизацию перед ставкой. */
   async ensureLoggedIn(): Promise<void> {
     const account = this.repos.accounts.getPrimary();
@@ -151,3 +202,12 @@ export class AccountService {
     }
   }
 }
+
+function extractUserLogin(user: Record<string, unknown>): string | null {
+  for (const key of ['email', 'login', 'nick', 'nickname']) {
+    const value = user[key];
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return null;
+}
+

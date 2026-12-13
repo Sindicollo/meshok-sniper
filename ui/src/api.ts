@@ -20,13 +20,15 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(path, {
-    ...init,
-    headers: {
-      'content-type': 'application/json',
-      ...(init?.headers ?? {}),
-    },
-  });
+  const headers: Record<string, string> = {
+    ...((init?.headers as Record<string, string> | undefined) ?? {}),
+  };
+  // content-type нужен только когда реально есть тело, иначе Fastify отвергает запрос.
+  if (init?.body !== undefined && init.body !== null) {
+    headers['content-type'] = 'application/json';
+  }
+
+  const response = await fetch(path, { ...init, headers });
 
   const text = await response.text();
   let data: unknown = null;
@@ -58,6 +60,11 @@ export const api = {
       body: JSON.stringify(password ? { login, password } : { login }),
     }),
   checkSession: () => request<SessionInfo>('/api/session/check', { method: 'POST' }),
+  importSession: (cookie: string) =>
+    request<SessionInfo>('/api/session/import', {
+      method: 'POST',
+      body: JSON.stringify({ cookie }),
+    }),
 
   settings: () => request<Settings>('/api/settings'),
   saveSettings: (patch: Partial<Settings>) =>

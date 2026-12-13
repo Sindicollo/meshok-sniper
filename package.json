@@ -18,7 +18,10 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "docker:local": "docker compose -f docker-compose.local.yml up -d --build",
+    "docker:local:logs": "docker compose -f docker-compose.local.yml logs -f app",
+    "docker:local:down": "docker compose -f docker-compose.local.yml down"
   },
   "dependencies": {
     "@fastify/helmet": "^13.2.1",

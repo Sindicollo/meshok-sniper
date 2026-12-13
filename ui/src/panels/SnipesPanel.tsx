@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent, type JSX } from 'react';
+import { useEffect, useMemo, useState, type FormEvent, type JSX } from 'react';
 import type { Snipe, SnipeStatus } from '@shared/types';
 import { formatCountdown, formatDateTime, formatMoney } from '../format';
 
@@ -18,6 +18,7 @@ interface Props {
   busyId: number | null;
   defaultSecondsBefore: number;
   onCreate: (input: { url: string; maxPrice: number; secondsBefore: number }) => Promise<void>;
+  onUpdate: (id: number, patch: { maxPrice?: number; secondsBefore?: number }) => void;
   onFire: (id: number) => void;
   onResume: (id: number) => void;
   onCancel: (id: number) => void;
@@ -53,6 +54,7 @@ export function SnipesPanel(props: Props): JSX.Element {
               snipe={snipe}
               now={now}
               busy={busyId === snipe.id}
+              onUpdate={props.onUpdate}
               onFire={props.onFire}
               onResume={props.onResume}
               onCancel={props.onCancel}
@@ -162,6 +164,7 @@ function SnipeCard({
   snipe,
   now,
   busy,
+  onUpdate,
   onFire,
   onResume,
   onCancel,
@@ -170,28 +173,52 @@ function SnipeCard({
   snipe: Snipe;
   now: number;
   busy: boolean;
+  onUpdate: Props['onUpdate'];
   onFire: Props['onFire'];
   onResume: Props['onResume'];
   onCancel: Props['onCancel'];
   onDelete: Props['onDelete'];
 }): JSX.Element {
+  const [editing, setEditing] = useState(false);
+  const [price, setPrice] = useState(String(snipe.maxPrice));
+  const [seconds, setSeconds] = useState(String(snipe.secondsBefore));
+
+  useEffect(() => {
+    setPrice(String(snipe.maxPrice));
+    setSeconds(String(snipe.secondsBefore));
+  }, [snipe.maxPrice, snipe.secondsBefore]);
+
   const active = snipe.status === 'scheduled' || snipe.status === 'firing';
   const noBids = snipe.bidsCount === 0;
   const strikeRisk = snipe.strikePrice !== null && snipe.maxPrice >= snipe.strikePrice;
   const priceTooLow = snipe.currentPrice !== null && snipe.currentPrice >= snipe.maxPrice;
 
+  const saveEdit = (event: FormEvent): void => {
+    event.preventDefault();
+    const nextPrice = Number(price.replace(',', '.'));
+    const nextSeconds = Number(seconds);
+    if (!Number.isFinite(nextPrice) || nextPrice <= 0) return;
+    if (!Number.isInteger(nextSeconds) || nextSeconds < 3 || nextSeconds > 600) return;
+
+    onUpdate(snipe.id, { maxPrice: nextPrice, secondsBefore: nextSeconds });
+    setEditing(false);
+  };
+
   return (
     <article className={`card snipe card-${snipe.status}`}>
       <header className="snipe-head">
-        <a
-          className="snipe-title"
-          href={snipe.url}
-          target="_blank"
-          rel="noreferrer"
-          title={snipe.url}
-        >
-          Лот {snipe.itemId}
-        </a>
+        <div className="snipe-head-main">
+          <a
+            className="snipe-title"
+            href={snipe.url}
+            target="_blank"
+            rel="noreferrer"
+            title={snipe.title ?? snipe.url}
+          >
+            {snipe.title ?? `Лот ${snipe.itemId}`}
+          </a>
+          <span className="snipe-id">#{snipe.itemId}</span>
+        </div>
         <span className={`status status-${snipe.status}`}>
           {busy ? 'Выполняется…' : STATUS_LABELS[snipe.status]}
         </span>
@@ -239,7 +266,45 @@ function SnipeCard({
 
       {snipe.lastError && <p className="snipe-error">{snipe.lastError}</p>}
 
+      {editing && (
+        <form className="edit-row" onSubmit={saveEdit}>
+          <label className="field field-narrow">
+            <span>Максимум, ₽</span>
+            <input
+              type="number"
+              min="0.01"
+              step="0.01"
+              value={price}
+              onChange={(event) => setPrice(event.target.value)}
+              required
+            />
+          </label>
+          <label className="field field-narrow">
+            <span>За, сек</span>
+            <input
+              type="number"
+              min="3"
+              max="600"
+              value={seconds}
+              onChange={(event) => setSeconds(event.target.value)}
+              required
+            />
+          </label>
+          <button type="submit" className="btn btn-primary" disabled={busy}>
+            Сохранить и включить
+          </button>
+          <button type="button" className="btn btn-ghost" onClick={() => setEditing(false)}>
+            Отмена
+          </button>
+        </form>
+      )}
+
       <footer className="snipe-actions">
+        {snipe.status !== 'firing' && !editing && (
+          <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setEditing(true)}>
+            Изменить максимум
+          </button>
+        )}
         {snipe.status === 'captcha' && (
           <button
             type="button"
@@ -255,7 +320,12 @@ function SnipeCard({
             type="button"
             className="btn btn-ghost"
             disabled={busy}
-            onClick={() => onFire(snipe.id)}
+            onClick={() => {
+              const confirmed = window.confirm(
+                `Сделать реальную ставку на ${formatMoney(snipe.maxPrice)} по лоту ${snipe.itemId}?`,
+              );
+              if (confirmed) onFire(snipe.id);
+            }}
           >
             Стрелять сейчас
           </button>

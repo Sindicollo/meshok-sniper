@@ -135,6 +135,21 @@ export class MeshokApi {
   }
 
   async login(email: string, password: string): Promise<void> {
+    try {
+      await this.loginViaApi(email, password);
+    } catch (error) {
+      // API-вход требует reCAPTCHA-токен для «подозрительных» сессий (LoginError code 3).
+      // Legacy-форма /profile.php умеет логинить без токена — используем её как фолбэк.
+      if (isCaptchaLoginError(error)) {
+        this.config.logger.warn('API-вход запросил CAPTCHA, пробуем legacy-форму /profile.php');
+        await this.loginViaLegacyForm(email, password);
+        return;
+      }
+      throw error;
+    }
+  }
+
+  private async loginViaApi(email: string, password: string): Promise<void> {
     const site = await this.getSiteConfig();
     let pow = '';
 
@@ -151,6 +166,76 @@ export class MeshokApi {
     this.authorizationFlag = true;
   }
 
+  /**
+   * Вход через старую форму профиля: обычный POST без reCAPTCHA.
+   * Сессия (sup_ses) общая для сайта и внутреннего API.
+   */
+  private async loginViaLegacyForm(email: string, password: string): Promise<void> {
+    // Сначала открываем форму: забираем cookies и точный набор hidden-полей.
+    const page = await this.request(`${this.config.baseUrl}/profile.php`, {
+      method: 'GET',
+      json: false,
+    });
+    const formHtml = await page.text();
+    if (looksLikeChallenge(formHtml, page.status)) {
+      throw new MeshokApiError(
+        'Cloudflare требует проверку для IP сервера. Укажите MESHOK_PROXY_URL с чистым IP.',
+        'BotChallenge',
+        403,
+        MESHOK.commands.login,
+      );
+    }
+
+    const hidden = extractAuthFormHiddenInputs(formHtml);
+    if (hidden.size === 0) {
+      // Формы нет — возможно, сессия уже активна.
+      const user = await this.getUser().catch(() => null);
+      if (user) {
+        this.authorizationFlag = true;
+        return;
+      }
+    }
+
+    const body = new URLSearchParams(hidden);
+    body.set('LOGIN', email);
+    body.set('password', password);
+    body.set('dremember', 'on');
+
+    const response = await this.request(`${this.config.baseUrl}/profile.php`, {
+      method: 'POST',
+      body: body.toString(),
+      json: false,
+      contentType: 'application/x-www-form-urlencoded',
+      referer: `${this.config.baseUrl}/profile.php`,
+    });
+
+    const html = await response.text();
+    if (looksLikeChallenge(html, response.status)) {
+      throw new MeshokApiError(
+        'Cloudflare требует проверку для IP сервера. Укажите MESHOK_PROXY_URL с чистым IP.',
+        'BotChallenge',
+        403,
+        MESHOK.commands.login,
+      );
+    }
+
+    const user = await this.getUser().catch(() => null);
+    if (!user) {
+      throw new MeshokApiError(
+        html.includes('капч') || html.toLowerCase().includes('captcha')
+          ? 'Мешок требует CAPTCHA при входе'
+          : 'Мешок не принял логин или пароль (проверьте e-mail и пароль)',
+        html.includes('капч') || html.toLowerCase().includes('captcha')
+          ? 'CaptchaRequired'
+          : 'LoginError',
+        401,
+        MESHOK.commands.login,
+      );
+    }
+
+    this.authorizationFlag = true;
+  }
+
   async getUser(): Promise<Record<string, unknown> | null> {
     try {
       return await this.command<Record<string, unknown>>(MESHOK.commands.getUser, {});
@@ -161,6 +246,21 @@ export class MeshokApi {
       }
       throw error;
     }
+  }
+
+  /**
+   * Импортирует cookies, скопированные из браузера (где пользователь уже вошёл),
+   * и проверяет сессию. Позволяет работать без пароля и без CAPTCHA.
+   */
+  async importSessionCookie(cookieHeader: string): Promise<Record<string, unknown> | null> {
+    const imported = this.cookies.importHeader(cookieHeader, this.config.baseUrl);
+    if (imported === 0) {
+      throw new MeshokApiError('Пустой или некорректный cookie', 'InvalidArgument', 422);
+    }
+
+    const user = await this.getUser();
+    this.authorizationFlag = user !== null;
+    return user;
   }
 
   async getLot(lotId: number | string): Promise<LotInfo> {
@@ -252,14 +352,22 @@ export class MeshokApi {
 
   private async request(
     url: string,
-    options: { method: 'GET' | 'POST'; body?: string; json: boolean },
+    options: {
+      method: 'GET' | 'POST';
+      body?: string;
+      json: boolean;
+      contentType?: string;
+      referer?: string;
+    },
   ): Promise<HttpResponse> {
     const headers: Record<string, string> = {
       'user-agent': this.config.userAgent,
       accept: options.json ? 'application/json' : 'text/html,application/xhtml+xml',
       'accept-language': 'ru-RU,ru;q=0.9',
+      referer: options.referer ?? `${this.config.baseUrl}/`,
     };
     if (options.json) headers['content-type'] = 'application/json';
+    else if (options.contentType) headers['content-type'] = options.contentType;
 
     const cookieHeader = this.cookies.headerFor(url);
     if (cookieHeader) headers.cookie = cookieHeader;
@@ -288,6 +396,55 @@ export class MeshokApi {
 
 export function isAuthorizationError(error: unknown): boolean {
   return error instanceof MeshokApiError && error.errorName === 'AuthorizationError';
+}
+
+/**
+ * Достаёт hidden-поля формы входа (`#authForm`) со страницы /profile.php.
+ * Собираем их из HTML, чтобы не зависеть от дрейфа разметки.
+ */
+export function extractAuthFormHiddenInputs(html: string): Map<string, string> {
+  const result = new Map<string, string>();
+  const start = html.indexOf('id="authForm"');
+  if (start < 0) return result;
+
+  const end = html.indexOf('</form>', start);
+  const form = html.slice(start, end < 0 ? undefined : end);
+
+  for (const match of form.matchAll(/<input\b[^>]*>/gi)) {
+    const tag = match[0];
+    if (!/type\s*=\s*["']?hidden/i.test(tag)) continue;
+
+    const name = /\bname\s*=\s*["']?([^"'\s>]+)/i.exec(tag)?.[1];
+    if (!name) continue;
+
+    const value =
+      /\bvalue\s*=\s*"([^"]*)"/i.exec(tag)?.[1] ??
+      /\bvalue\s*=\s*'([^']*)'/i.exec(tag)?.[1] ??
+      /\bvalue\s*=\s*([^\s>]+)/i.exec(tag)?.[1] ??
+      '';
+
+    result.set(decodeHtmlEntities(name), decodeHtmlEntities(value));
+  }
+
+  return result;
+}
+
+function decodeHtmlEntities(value: string): string {
+  return value
+    .replace(/&quot;/g, '"')
+    .replace(/&#0?39;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
+}
+
+/** LoginError с кодом 3 означает «требуется CAPTCHA», а не неверный пароль. */
+export function isCaptchaLoginError(error: unknown): boolean {
+  return (
+    error instanceof MeshokApiError &&
+    error.errorName === 'LoginError' &&
+    error.info?.code === 3
+  );
 }
 
 /**

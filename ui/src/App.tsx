@@ -160,6 +160,7 @@ export function App(): JSX.Element {
                 throw cause;
               }
             }}
+            onUpdate={(id, patch) => withBusy(id, () => api.updateSnipe(id, patch))}
             onFire={(id) => withBusy(id, () => api.fireSnipe(id))}
             onResume={(id) => withBusy(id, () => api.resumeSnipe(id))}
             onCancel={(id) => withBusy(id, () => api.cancelSnipe(id))}
@@ -194,6 +195,15 @@ export function App(): JSX.Element {
               setError(null);
               try {
                 setSession(await api.checkSession());
+              } catch (cause) {
+                fail(cause);
+                throw cause;
+              }
+            }}
+            onImportSession={async (cookie) => {
+              setError(null);
+              try {
+                setSession(await api.importSession(cookie));
               } catch (cause) {
                 fail(cause);
                 throw cause;

@@ -17,6 +17,7 @@ export interface SnipeRow {
   account_id: number | null;
   url: string;
   item_id: string;
+  title: string | null;
   max_price_cents: number;
   seconds_before: number;
   status: string;
@@ -44,18 +45,32 @@ export interface BidRow {
   completed_at: string | null;
 }
 
+export interface BidWithSnipeRow extends BidRow {
+  snipe_title: string | null;
+  snipe_item_id: string | null;
+  snipe_url: string | null;
+}
+
 export interface EventRow {
   id: number;
   level: 'info' | 'warn' | 'error';
   type: string;
   snipe_id: number | null;
+  amount_cents: number | null;
   message: string;
   created_at: string;
+}
+
+export interface EventWithSnipeRow extends EventRow {
+  snipe_title: string | null;
+  snipe_item_id: string | null;
+  snipe_url: string | null;
 }
 
 export type SnipePatch = Partial<
   Pick<
     SnipeRow,
+    | 'title'
     | 'status'
     | 'end_time'
     | 'current_price_cents'
@@ -72,6 +87,7 @@ export type SnipePatch = Partial<
 >;
 
 const SNIPE_PATCHABLE = new Set<keyof SnipePatch>([
+  'title',
   'status',
   'end_time',
   'current_price_cents',
@@ -105,6 +121,7 @@ export class Repositories {
     create(input: {
       url: string;
       itemId: string;
+      title?: string | null;
       maxPriceCents: number;
       secondsBefore: number;
       accountId: number | null;
@@ -128,12 +145,18 @@ export class Repositories {
         screenshotPath?: string | null;
       },
     ): void;
-    list(limit?: number): BidRow[];
+    list(limit?: number): BidWithSnipeRow[];
   };
 
   readonly events: {
-    add(level: EventRow['level'], type: string, message: string, snipeId?: number | null): void;
-    list(limit?: number): EventRow[];
+    add(
+      level: EventRow['level'],
+      type: string,
+      message: string,
+      snipeId?: number | null,
+      amountCents?: number | null,
+    ): void;
+    list(limit?: number): EventWithSnipeRow[];
   };
 
   readonly settings: {
@@ -196,13 +219,14 @@ export class Repositories {
         const now = new Date().toISOString();
         const result = db
           .prepare(
-            `INSERT INTO snipes (account_id, url, item_id, max_price_cents, seconds_before, status, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, 'scheduled', ?, ?)`,
+            `INSERT INTO snipes (account_id, url, item_id, title, max_price_cents, seconds_before, status, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, 'scheduled', ?, ?)`,
           )
           .run(
             input.accountId,
             input.url,
             input.itemId,
+            input.title ?? null,
             input.maxPriceCents,
             input.secondsBefore,
             now,
@@ -240,12 +264,12 @@ export class Repositories {
         return result.changes > 0;
       },
 
-      /* Мониторим всё, что ещё живо: запланированные, стреляющие и ждущие капчу. */
+      /* Мониторим всё, что ещё живо: включая ошибочные — чтобы показывать актуальную цену и заголовок. */
       listForMonitor: () =>
         db
           .prepare(
             `SELECT * FROM snipes
-              WHERE status IN ('scheduled', 'firing', 'captcha', 'placed')
+              WHERE status IN ('scheduled', 'firing', 'captcha', 'placed', 'error')
               ORDER BY next_fire_time IS NULL, next_fire_time ASC`,
           )
           .all() as SnipeRow[],
@@ -304,20 +328,32 @@ export class Repositories {
 
       list: (limit = 100) =>
         db
-          .prepare('SELECT * FROM bids ORDER BY id DESC LIMIT ?')
-          .all(Math.min(Math.max(limit, 1), 500)) as BidRow[],
+          .prepare(
+            `SELECT b.*, s.title AS snipe_title, s.item_id AS snipe_item_id, s.url AS snipe_url
+               FROM bids b
+               LEFT JOIN snipes s ON s.id = b.snipe_id
+              ORDER BY b.id DESC
+              LIMIT ?`,
+          )
+          .all(Math.min(Math.max(limit, 1), 500)) as BidWithSnipeRow[],
     };
 
     this.events = {
-      add: (level, type, message, snipeId = null) => {
+      add: (level, type, message, snipeId = null, amountCents = null) => {
         db.prepare(
-          'INSERT INTO events (level, type, snipe_id, message, created_at) VALUES (?, ?, ?, ?, ?)',
-        ).run(level, type, snipeId, message.slice(0, 2000), new Date().toISOString());
+          'INSERT INTO events (level, type, snipe_id, amount_cents, message, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+        ).run(level, type, snipeId, amountCents, message.slice(0, 2000), new Date().toISOString());
       },
       list: (limit = 100) =>
         db
-          .prepare('SELECT * FROM events ORDER BY id DESC LIMIT ?')
-          .all(Math.min(Math.max(limit, 1), 500)) as EventRow[],
+          .prepare(
+            `SELECT e.*, s.title AS snipe_title, s.item_id AS snipe_item_id, s.url AS snipe_url
+               FROM events e
+               LEFT JOIN snipes s ON s.id = e.snipe_id
+              ORDER BY e.id DESC
+              LIMIT ?`,
+          )
+          .all(Math.min(Math.max(limit, 1), 500)) as EventWithSnipeRow[],
     };
 
     this.settings = {

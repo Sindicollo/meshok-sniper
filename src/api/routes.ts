@@ -9,7 +9,7 @@ import type { TelegramNotifier } from '../notify/telegram.js';
 import type { ProbeResult } from '../../shared/types.js';
 import { AppError } from '../errors.js';
 import { extractItemId, MESHOK, normalizeItemUrl } from '../site/meshok.js';
-import { rubToCents } from '../domain/money.js';
+import { formatRub, rubToCents } from '../domain/money.js';
 import { computeFireTime } from '../domain/timing.js';
 import { toBid, toEvent, toSettings, toSnipe } from './mappers.js';
 
@@ -45,6 +45,10 @@ const loginSchema = z.object({
   password: z.string().min(1).max(200).optional(),
 });
 
+const importSessionSchema = z.object({
+  cookie: z.string().trim().min(10).max(8000),
+});
+
 const settingsSchema = z
   .object({
     defaultSecondsBefore: z.coerce.number().int().min(3).max(600).optional(),
@@ -58,6 +62,17 @@ const probeQuery = z.object({ url: z.string().trim().min(8) });
 
 export async function registerRoutes(app: AppServer, deps: RouteDeps): Promise<void> {
   const { repos } = deps;
+
+  const requireAccount = (): void => {
+    const account = repos.accounts.getPrimary();
+    if (!account || !account.password_enc) {
+      throw new AppError(
+        'Сначала настройте аккаунт meshok: Настройки → Аккаунт meshok → логин и пароль.',
+        'account_not_configured',
+        409,
+      );
+    }
+  };
 
   app.get('/api/health', async () => ({
     ok: true,
@@ -75,6 +90,11 @@ export async function registerRoutes(app: AppServer, deps: RouteDeps): Promise<v
   });
 
   app.post('/api/session/check', async () => deps.accountService.checkSession());
+
+  app.post('/api/session/import', async (request) => {
+    const body = importSessionSchema.parse(request.body ?? {});
+    return deps.accountService.importSession(body.cookie);
+  });
 
   app.get('/api/settings', async () => toSettings(deps.config, repos));
 
@@ -130,7 +150,7 @@ export async function registerRoutes(app: AppServer, deps: RouteDeps): Promise<v
       accountId: account?.id ?? null,
     });
 
-    repos.events.add('info', 'snipe_created', `Добавлен лот ${itemId}`, row.id);
+    repos.events.add('info', 'snipe_created', `Добавлен лот ${itemId}`, row.id, row.max_price_cents);
     void deps.monitor.probeOne(row).catch(() => {});
 
     reply.code(201);
@@ -148,7 +168,34 @@ export async function registerRoutes(app: AppServer, deps: RouteDeps): Promise<v
     if (body.secondsBefore !== undefined) patch.seconds_before = body.secondsBefore;
 
     const secondsBefore = body.secondsBefore ?? existing.seconds_before;
-    if (existing.end_time && existing.status === 'scheduled') {
+    const rearmable = ['scheduled', 'error', 'cancelled'].includes(existing.status);
+
+    if (rearmable) {
+      if (existing.end_time && new Date(existing.end_time).getTime() <= Date.now()) {
+        throw new AppError('Торги уже завершены — менять ставку поздно', 'auction_finished', 422);
+      }
+
+      patch.status = 'scheduled';
+      patch.last_error = null;
+      patch.fired_at = null;
+      patch.next_fire_time = existing.end_time
+        ? computeFireTime(new Date(existing.end_time), secondsBefore).toISOString()
+        : null;
+
+      if (patch.next_fire_time && new Date(patch.next_fire_time).getTime() < Date.now()) {
+        patch.next_fire_time = new Date().toISOString();
+      }
+
+      const nextMaxCents =
+        body.maxPrice !== undefined ? rubToCents(body.maxPrice) : existing.max_price_cents;
+      repos.events.add(
+        'info',
+        'snipe_rearmed',
+        `Снайп обновлён: максимум ${formatRub(nextMaxCents)}`,
+        id,
+        nextMaxCents,
+      );
+    } else if (existing.end_time && existing.status === 'scheduled') {
       patch.next_fire_time = computeFireTime(
         new Date(existing.end_time),
         secondsBefore,
@@ -168,13 +215,20 @@ export async function registerRoutes(app: AppServer, deps: RouteDeps): Promise<v
       status: 'cancelled',
       next_fire_time: null,
     });
-    repos.events.add('info', 'snipe_cancelled', 'Снайп отменён пользователем', id);
+    repos.events.add(
+      'info',
+      'snipe_cancelled',
+      'Снайп отменён пользователем',
+      id,
+      existing.max_price_cents,
+    );
     return toSnipe(updated!);
   });
 
   app.post('/api/snipes/:id/fire', async (request) => {
     const { id } = idParam.parse(request.params);
     if (!repos.snipes.get(id)) throw new AppError('Снайп не найден', 'not_found', 404);
+    requireAccount();
     const result = deps.scheduler.trigger(id);
     if (!result.queued)
       throw new AppError(result.reason ?? 'Не удалось поставить в очередь', 'fire_rejected', 409);
@@ -184,6 +238,7 @@ export async function registerRoutes(app: AppServer, deps: RouteDeps): Promise<v
   app.post('/api/snipes/:id/resume', async (request) => {
     const { id } = idParam.parse(request.params);
     if (!repos.snipes.get(id)) throw new AppError('Снайп не найден', 'not_found', 404);
+    requireAccount();
     const result = deps.scheduler.resume(id);
     if (!result.queued)
       throw new AppError(result.reason ?? 'Не удалось поставить в очередь', 'resume_rejected', 409);

@@ -34,6 +34,7 @@ describe('HttpItemProvider', () => {
     const snapshot = await new HttpItemProvider(makeApi({})).fetch('', '1');
 
     expect(snapshot.endTime?.toISOString()).toBe('2026-12-13T16:16:00.000Z');
+    expect(snapshot.title).toBe('Тестовый лот');
     expect(snapshot.currentPriceCents).toBe(459300);
     expect(snapshot.bidsCount).toBe(35);
     expect(snapshot.antiSniper).toBe(true);

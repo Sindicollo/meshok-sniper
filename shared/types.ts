@@ -13,6 +13,7 @@ export interface Snipe {
   id: number;
   url: string;
   itemId: string;
+  title: string | null;
   maxPrice: number;
   secondsBefore: number;
   status: SnipeStatus;
@@ -32,6 +33,9 @@ export interface Snipe {
 export interface Bid {
   id: number;
   snipeId: number;
+  snipeTitle: string | null;
+  snipeItemId: string | null;
+  snipeUrl: string | null;
   amount: number;
   status: BidStatus;
   message: string | null;
@@ -45,6 +49,10 @@ export interface EventEntry {
   level: 'info' | 'warn' | 'error';
   type: string;
   snipeId: number | null;
+  snipeTitle: string | null;
+  snipeItemId: string | null;
+  snipeUrl: string | null;
+  amount: number | null;
   message: string;
   createdAt: string;
 }

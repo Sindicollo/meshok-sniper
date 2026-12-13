@@ -70,6 +70,41 @@ export class CookieJar {
     return parts.join('; ');
   }
 
+  /**
+   * Импортирует cookies из строки `name=value; name2=value2`, скопированной
+   * из браузера. Домен берётся из URL (host-only + поддомены).
+   */
+  importHeader(header: string, url: string): number {
+    const host = new URL(url).hostname;
+    let imported = 0;
+
+    for (const part of header.split(';')) {
+      const trimmed = part.trim();
+      if (!trimmed) continue;
+      const eq = trimmed.indexOf('=');
+      if (eq <= 0) continue;
+
+      const name = trimmed.slice(0, eq).trim();
+      const value = trimmed.slice(eq + 1).trim();
+      if (!name || /[\s]/.test(name)) continue;
+
+      this.cookies.set(`${host}|/|${name}`, {
+        name,
+        value,
+        domain: host,
+        hostOnly: false,
+        path: '/',
+        expires: null,
+        secure: true,
+        httpOnly: true,
+      });
+      imported += 1;
+    }
+
+    if (imported > 0) this.persist();
+    return imported;
+  }
+
   clear(): void {
     this.cookies.clear();
     this.persist();
