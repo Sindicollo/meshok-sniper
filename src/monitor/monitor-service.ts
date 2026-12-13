@@ -8,6 +8,17 @@ import type { TelegramNotifier } from '../notify/telegram.js';
 import { escapeHtml } from '../notify/telegram.js';
 import { formatRub } from '../domain/money.js';
 
+const PROVIDER_ERROR_MARKERS =
+  /cloudflare|challenge|проверк|сеть недоступна|таймаут|fetch failed|http-api:|chain:|ECONN|ETIMEDOUT/i;
+
+/**
+ * Отличает временные ошибки источника (сеть/Cloudflare) от бизнес-ошибок
+ * снайпа (цена выше максимума, ставку перебили и т.п.).
+ */
+export function isTransientMonitorError(message: string | null | undefined): boolean {
+  return Boolean(message && PROVIDER_ERROR_MARKERS.test(message));
+}
+
 /**
  * Опрашивает лоты, обновляет состояние в БД и пересчитывает момент выстрела.
  * Продление аукциона обрабатывается автоматически: следующий тик увидит новый endTime.
@@ -132,10 +143,12 @@ export class MonitorService {
       }
     }
 
-    this.repos.snipes.update(snipe.id, {
-      last_error: lastError,
-      last_checked_at: now.toISOString(),
-    });
+    const failurePatch: SnipePatch = { last_checked_at: now.toISOString() };
+    // Не затираем бизнес-причину ошибки временным сбоем источника.
+    if (snipe.status === 'scheduled' || snipe.status === 'firing' || !snipe.last_error) {
+      failurePatch.last_error = lastError;
+    }
+    this.repos.snipes.update(snipe.id, failurePatch);
     this.logger.warn({ snipeId: snipe.id, lastError }, 'Не удалось обновить лот');
   }
 
@@ -144,10 +157,13 @@ export class MonitorService {
     const nextEnd = snapshot.endTime ? snapshot.endTime.getTime() : null;
     const endTime = toIso(snapshot.endTime);
 
+    const staleProviderError = isTransientMonitorError(snipe.last_error);
+
     const patch: SnipePatch = {
       last_checked_at: now.toISOString(),
-      // Не стираем причину ошибки у error/captcha/placed: она нужна в UI.
-      ...(snipe.status === 'scheduled' || snipe.status === 'firing'
+      // Не стираем причину бизнес-ошибки у error/captcha/placed, но убираем
+      // устаревшие сетевые/Cloudflare-ошибки после успешного опроса.
+      ...(snipe.status === 'scheduled' || snipe.status === 'firing' || staleProviderError
         ? { last_error: null }
         : {}),
       ...(snapshot.title ? { title: snapshot.title } : {}),
@@ -191,6 +207,17 @@ export class MonitorService {
         // Уже позже нужного момента — стреляем на ближайшем тике, если торги не кончились.
         patch.next_fire_time = now.toISOString();
       }
+    }
+
+    // Связь восстановилась: у error-снайпа показываем актуальную бизнес-причину.
+    if (staleProviderError && snipe.status === 'error') {
+      patch.last_error =
+        snapshot.currentPriceCents !== null &&
+        snapshot.currentPriceCents >= snipe.max_price_cents
+          ? `Текущая цена ${formatRub(snapshot.currentPriceCents)} не ниже максимума ${formatRub(
+              snipe.max_price_cents,
+            )} — ставка невозможна`
+          : 'Ошибка снайпа — проверьте параметры и нажмите «Изменить максимум»';
     }
 
     // Ставка заведомо невозможна: текущая цена уже не ниже нашего максимума.
